@@ -1,8 +1,10 @@
 import { useEffect, useMemo, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  CheckCircle2,
   ChevronDown,
   ChevronRight,
+  Circle,
   Download,
   ExternalLink,
   FileText,
@@ -26,6 +28,8 @@ import {
   isGitHubConfigured,
   listRepoPath,
 } from '../lib/github';
+import { useClasesQuery } from '../hooks/useCampusQueries';
+import { getClaseShortCode, getClaseShortLabel } from '../lib/clases';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
 import { safeExternalUrl } from '../lib/url';
 import { useAuthStore } from '../store/useAuthStore';
@@ -41,19 +45,20 @@ const FASE_LABELS: Record<number, string> = {
 };
 
 const PREVIEW_CLASES: Clase[] = [
-  { id: 1, numero: 0, titulo: 'Clase 0 — Entrada en Calor: Entorno, HTML/CSS y Primer PR', fase: 0, carpeta_repo: 'clases/clase-00', fecha_programada: null, duracion_hs: 2, modalidad: 'Pre-trabajo', link_llamada: null, estado: 'programada', desbloqueada: true, nota_cambio: null, gcal_event_id: null },
-  { id: 2, numero: 1, titulo: 'Semana 1 — TypeScript: Tipos, Condicionales y Bucles', fase: 1, carpeta_repo: 'clases/semana-01', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, nota_cambio: null, gcal_event_id: null },
-  { id: 3, numero: 2, titulo: 'Semana 2 — Funciones Tipadas, Interfaces, Arrays y JSON', fase: 1, carpeta_repo: 'clases/semana-02', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, nota_cambio: null, gcal_event_id: null },
-  { id: 4, numero: 3, titulo: 'Semana 3 — HTTP, APIs REST y Asincronía', fase: 1, carpeta_repo: 'clases/semana-03', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, nota_cambio: null, gcal_event_id: null },
-  { id: 5, numero: 4, titulo: 'Semana 4 — Examen Eliminatorio 1 + Definición de MVP', fase: 1, carpeta_repo: 'clases/semana-04', fecha_programada: null, duracion_hs: 2, modalidad: 'Examen', link_llamada: null, estado: 'programada', desbloqueada: false, nota_cambio: null, gcal_event_id: null },
-  { id: 6, numero: 5, titulo: 'Semana 5 — React + Vite + TypeScript + Tailwind', fase: 2, carpeta_repo: 'clases/semana-05', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, nota_cambio: null, gcal_event_id: null },
-  { id: 7, numero: 6, titulo: 'Semana 6 — Arquitectura de BD Relacionales y SQL Puro', fase: 2, carpeta_repo: 'clases/semana-06', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, nota_cambio: null, gcal_event_id: null },
-  { id: 8, numero: 7, titulo: 'Semana 7 — Supabase, Custom Hooks y TanStack Query', fase: 2, carpeta_repo: 'clases/semana-07', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, nota_cambio: null, gcal_event_id: null },
-  { id: 9, numero: 8, titulo: 'Semana 8 — Examen Eliminatorio 2', fase: 2, carpeta_repo: 'clases/semana-08', fecha_programada: null, duracion_hs: 2, modalidad: 'Examen', link_llamada: null, estado: 'programada', desbloqueada: false, nota_cambio: null, gcal_event_id: null },
-  { id: 10, numero: 9, titulo: 'Semana 9 — Autenticación, Roles, RLS y Zustand', fase: 3, carpeta_repo: 'clases/semana-09', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, nota_cambio: null, gcal_event_id: null },
-  { id: 11, numero: 10, titulo: 'Semana 10 — Backend Propio en Node.js + Express + JWT', fase: 3, carpeta_repo: 'clases/semana-10', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, nota_cambio: null, gcal_event_id: null },
-  { id: 12, numero: 11, titulo: 'Semana 11 — Emancipación del MVP, Deploy y DNS', fase: 3, carpeta_repo: 'clases/semana-11', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, nota_cambio: null, gcal_event_id: null },
-  { id: 13, numero: 12, titulo: 'Semana 12 — Examen Final y Defensa del MVP', fase: 3, carpeta_repo: 'clases/semana-12', fecha_programada: null, duracion_hs: 2, modalidad: 'Examen', link_llamada: null, estado: 'programada', desbloqueada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 1, numero: 0, titulo: 'Clase 0 — Entrada en Calor: Entorno, HTML/CSS y Primer PR', fase: 0, carpeta_repo: 'clases/clase-00', fecha_programada: null, duracion_hs: 2, modalidad: 'Pre-trabajo', link_llamada: null, estado: 'programada', desbloqueada: true, completada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 14, numero: 13, titulo: 'Clase 0B — Lectura de Documentación y Autodidactismo', fase: 0, carpeta_repo: 'clases/clase-00-documentacion', fecha_programada: null, duracion_hs: 2, modalidad: 'Pre-trabajo', link_llamada: null, estado: 'programada', desbloqueada: true, completada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 2, numero: 1, titulo: 'Semana 1 — TypeScript: Tipos, Condicionales y Bucles', fase: 1, carpeta_repo: 'clases/semana-01', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, completada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 3, numero: 2, titulo: 'Semana 2 — Funciones Tipadas, Interfaces, Arrays y JSON', fase: 1, carpeta_repo: 'clases/semana-02', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, completada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 4, numero: 3, titulo: 'Semana 3 — HTTP, APIs REST y Asincronía', fase: 1, carpeta_repo: 'clases/semana-03', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, completada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 5, numero: 4, titulo: 'Semana 4 — Examen Eliminatorio 1 + Definición de MVP', fase: 1, carpeta_repo: 'clases/semana-04', fecha_programada: null, duracion_hs: 2, modalidad: 'Examen', link_llamada: null, estado: 'programada', desbloqueada: false, completada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 6, numero: 5, titulo: 'Semana 5 — React + Vite + TypeScript + Tailwind', fase: 2, carpeta_repo: 'clases/semana-05', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, completada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 7, numero: 6, titulo: 'Semana 6 — Arquitectura de BD Relacionales y SQL Puro', fase: 2, carpeta_repo: 'clases/semana-06', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, completada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 8, numero: 7, titulo: 'Semana 7 — Supabase, Custom Hooks y TanStack Query', fase: 2, carpeta_repo: 'clases/semana-07', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, completada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 9, numero: 8, titulo: 'Semana 8 — Examen Eliminatorio 2', fase: 2, carpeta_repo: 'clases/semana-08', fecha_programada: null, duracion_hs: 2, modalidad: 'Examen', link_llamada: null, estado: 'programada', desbloqueada: false, completada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 10, numero: 9, titulo: 'Semana 9 — Autenticación, Roles, RLS y Zustand', fase: 3, carpeta_repo: 'clases/semana-09', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, completada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 11, numero: 10, titulo: 'Semana 10 — Backend Propio en Node.js + Express + JWT', fase: 3, carpeta_repo: 'clases/semana-10', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, completada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 12, numero: 11, titulo: 'Semana 11 — Emancipación del MVP, Deploy y DNS', fase: 3, carpeta_repo: 'clases/semana-11', fecha_programada: null, duracion_hs: 2, modalidad: '2 hs', link_llamada: null, estado: 'programada', desbloqueada: false, completada: false, nota_cambio: null, gcal_event_id: null },
+  { id: 13, numero: 12, titulo: 'Semana 12 — Examen Final y Defensa del MVP', fase: 3, carpeta_repo: 'clases/semana-12', fecha_programada: null, duracion_hs: 2, modalidad: 'Examen', link_llamada: null, estado: 'programada', desbloqueada: false, completada: false, nota_cambio: null, gcal_event_id: null },
 ];
 
 const DOC_LABELS: Record<string, string> = {
@@ -73,21 +78,21 @@ const PREVIEW_DOCS = [
 const PREVIEW_CLASE_0_MD = `# Clase 0 — Entrada en Calor (HTML + CSS + Primer Pull Request)
 
 ## Objetivo
-Perder el miedo a VS Code, practicar el flujo profesional de **Fork + Pull Request** y armar una primera página web simple con HTML y CSS mientras preparamos la Clase 1 de TypeScript.
+Perder el miedo a VS Code, practicar el flujo de **Fork + Pull Request**, incorporar nociones básicas de **HTML semántico** (\`<header>\`, \`<main>\`, \`<section>\`, \`<footer>\`) y **Box Model** (\`margin\`, \`border\`, \`padding\`), y armar tu primera página web simple mientras preparamos la Clase 1 de TypeScript.
 
 ## Consigna
 Creá dentro de \`entregas/<tu-usuario-github>/clase-00/\` dos archivos: \`index.html\` y \`styles.css\`.
 
-Armá una **tarjeta de presentación** (puede ser tuya o de un negocio local: peluquería, gimnasio, despensa o rotisería) que incluya:
+Armá una **página de presentación** (puede ser tuya o de un negocio ficticio) que incluya:
 
-1. Un título principal (\`<h1>\`) y un subtítulo o descripción (\`<p>\`).
-2. Una imagen (\`<img>\`).
-3. Una lista de al menos 3 servicios, productos o gustos (\`<ul>\` y \`<li>\`).
-4. Un enlace o botón (\`<a>\` o \`<button>\`).
-5. En \`styles.css\`: colores sobrios, tipografía legible, bordes redondeados y la tarjeta centrada en pantalla.
+1. Estructura semántica de página con \`<header>\`, \`<main>\` y \`<footer>\` en ese orden dentro de \`<body>\`.
+2. En \`<header>\`: un título principal (\`<h1>\`) y una descripción corta (\`<p>\`).
+3. En \`<main>\`: una imagen (\`<img>\` con \`alt\` descriptivo), una sección (\`<section>\`) con subtítulo (\`<h2>\`), una lista de al menos 3 servicios, productos o gustos (\`<ul>\` y \`<li>\`) y un enlace o botón (\`<a>\` o \`<button>\`).
+4. En \`<footer>\`: datos de contacto, horarios o ubicación (\`<p>\`).
+5. En \`styles.css\`: colores, tipografía, espaciados (\`padding\` y \`margin\`), contenido centrado con ancho máximo (\`max-width\`) y pie de página al fondo.
 
 ## Cómo entregarla
-Seguí los 5 pasos de la **Guía de Entregas (PR)** y abrí tu primer Pull Request antes de la Clase 1. Al arrancar la Clase 1 lo revisamos y mergeamos en vivo.`;
+Seguí los 5 pasos de la **Guía de Entregas (PR)** y abrí tu primer Pull Request antes de la Clase 1.`;
 
 export function ClasesPage() {
   const queryClient = useQueryClient();
@@ -131,18 +136,7 @@ export function ClasesPage() {
     }
   }, [sidebarCollapsed]);
 
-  const clasesDbQuery = useQuery({
-    queryKey: ['supabase', 'clases'],
-    enabled: isSupabaseConfigured,
-    queryFn: async () => {
-      const { data, error } = await supabase!
-        .from('clases')
-        .select('*')
-        .order('numero', { ascending: true });
-      if (error) throw error;
-      return (data ?? []) as Clase[];
-    },
-  });
+  const clasesDbQuery = useClasesQuery();
 
   const docsQuery = useQuery({
     queryKey: ['github', 'docs'],
@@ -218,6 +212,27 @@ export function ClasesPage() {
       const { error } = await supabase!
         .from('clases')
         .update({ desbloqueada })
+        .eq('id', id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      if (isSupabaseConfigured) {
+        void queryClient.invalidateQueries({ queryKey: ['supabase', 'clases'] });
+      }
+    },
+  });
+
+  const toggleCompletadaMutation = useMutation({
+    mutationFn: async ({ id, completada }: { id: number; completada: boolean }) => {
+      if (!isSupabaseConfigured) {
+        setPreviewClases((prev) =>
+          prev.map((c) => (c.id === id ? { ...c, completada } : c)),
+        );
+        return;
+      }
+      const { error } = await supabase!
+        .from('clases')
+        .update({ completada })
         .eq('id', id);
       if (error) throw error;
     },
@@ -421,7 +436,7 @@ export function ClasesPage() {
                           : 'text-[var(--text-primary)] hover:bg-[var(--bg-hover)]'
                     }`}
                   >
-                    {String(clase.numero).padStart(2, '0')}
+                    {getClaseShortCode(clase)}
                   </button>
                 );
               })}
@@ -478,15 +493,13 @@ export function ClasesPage() {
                         {items.map((clase) => {
                           const active = !selectedDocPath && activeClaseNum === clase.numero;
                           const locked = !clase.desbloqueada;
-                          const shortLabel =
-                            clase.numero === 0
-                              ? 'Clase 0 · Entrada en calor'
-                              : `Semana ${clase.numero}`;
+                          const shortLabel = getClaseShortLabel(clase);
 
                           return (
                             <li key={clase.id}>
                               <button
                                 type="button"
+                                title={clase.titulo}
                                 onClick={() => {
                                   setSelectedDocPath(null);
                                   setSelectedClaseNum(clase.numero);
@@ -501,7 +514,12 @@ export function ClasesPage() {
                                 }`}
                               >
                                 <span className="truncate">{shortLabel}</span>
-                                {locked ? (
+                                {clase.completada ? (
+                                  <CheckCircle2
+                                    className="h-3.5 w-3.5 shrink-0 text-[var(--status-ok-fg)]"
+                                    aria-label="Completada"
+                                  />
+                                ) : locked ? (
                                   <Lock className="h-3.5 w-3.5 shrink-0 opacity-60" />
                                 ) : (
                                   <span
@@ -648,9 +666,15 @@ export function ClasesPage() {
                       Bloqueada
                     </Badge>
                   )}
+                  {selectedClase.completada && (
+                    <Badge variant="success">
+                      <CheckCircle2 className="h-3 w-3" />
+                      Completada
+                    </Badge>
+                  )}
                 </div>
 
-                <div className="flex items-center gap-2">
+                <div className="flex flex-wrap items-center gap-2">
                   {isGitHubConfigured && (
                     <Button
                       variant="secondary"
@@ -663,29 +687,54 @@ export function ClasesPage() {
                     </Button>
                   )}
                   {canToggleUnlock && (
-                    <Button
-                      variant={selectedClase.desbloqueada ? 'secondary' : 'primary'}
-                      size="sm"
-                      disabled={toggleDesbloqueoMutation.isPending}
-                      onClick={() =>
-                        toggleDesbloqueoMutation.mutate({
-                          id: selectedClase.id,
-                          desbloqueada: !selectedClase.desbloqueada,
-                        })
-                      }
-                    >
-                      {selectedClase.desbloqueada ? (
-                        <>
-                          <Lock className="h-3.5 w-3.5" />
-                          Bloquear semana
-                        </>
-                      ) : (
-                        <>
-                          <Unlock className="h-3.5 w-3.5" />
-                          Desbloquear semana
-                        </>
-                      )}
-                    </Button>
+                    <>
+                      <Button
+                        variant={selectedClase.completada ? 'secondary' : 'primary'}
+                        size="sm"
+                        disabled={toggleCompletadaMutation.isPending}
+                        onClick={() =>
+                          toggleCompletadaMutation.mutate({
+                            id: selectedClase.id,
+                            completada: !selectedClase.completada,
+                          })
+                        }
+                      >
+                        {selectedClase.completada ? (
+                          <>
+                            <CheckCircle2 className="h-3.5 w-3.5 text-[var(--status-ok-fg)]" />
+                            Completada
+                          </>
+                        ) : (
+                          <>
+                            <Circle className="h-3.5 w-3.5" />
+                            Completar clase
+                          </>
+                        )}
+                      </Button>
+                      <Button
+                        variant={selectedClase.desbloqueada ? 'secondary' : 'primary'}
+                        size="sm"
+                        disabled={toggleDesbloqueoMutation.isPending}
+                        onClick={() =>
+                          toggleDesbloqueoMutation.mutate({
+                            id: selectedClase.id,
+                            desbloqueada: !selectedClase.desbloqueada,
+                          })
+                        }
+                      >
+                        {selectedClase.desbloqueada ? (
+                          <>
+                            <Lock className="h-3.5 w-3.5" />
+                            Bloquear
+                          </>
+                        ) : (
+                          <>
+                            <Unlock className="h-3.5 w-3.5" />
+                            Desbloquear
+                          </>
+                        )}
+                      </Button>
+                    </>
                   )}
                 </div>
               </div>

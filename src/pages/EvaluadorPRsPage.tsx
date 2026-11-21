@@ -16,6 +16,8 @@ import remarkGfm from 'remark-gfm';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Skeleton, Spinner } from '../components/ui/Skeleton';
+import { useAlumnosQuery, useClasesQuery } from '../hooks/useCampusQueries';
+import { getClaseShortLabel } from '../lib/clases';
 import { formatAppError, parseAppError } from '../lib/errors';
 import {
   clearGitHubCache,
@@ -26,14 +28,22 @@ import {
   validarGuardianDeRutas,
 } from '../lib/github';
 import { isSupabaseConfigured, supabase } from '../lib/supabase';
-import type { Alumno, Clase, EstadoEntrega } from '../types/database';
+import type { Clase, EstadoEntrega } from '../types/database';
 import type { GitHubPullRequest, GitHubPullRequestFile } from '../types/github';
 
 const IGNORED_FILES = new Set(['package-lock.json', 'pnpm-lock.yaml', 'yarn.lock']);
 
-function inferClaseNumeroFromFiles(files: GitHubPullRequestFile[]): number {
+function inferClaseNumeroFromFiles(files: GitHubPullRequestFile[], clases: Clase[] = []): number {
   for (const f of files) {
     const lower = f.filename.toLowerCase();
+    const folderMatch = lower.match(/^entregas\/[^/]+\/([^/]+)\//);
+    if (folderMatch) {
+      const folder = folderMatch[1];
+      const byRepo = clases.find(
+        (c) => c.carpeta_repo.toLowerCase().endsWith(`/${folder}`),
+      );
+      if (byRepo) return byRepo.numero;
+    }
     if (/^entregas\/[^/]+\/clase-0?0\//.test(lower)) return 0;
     const semMatch = lower.match(/^entregas\/[^/]+\/semana-0?(\d+)\//);
     if (semMatch) {
@@ -81,31 +91,8 @@ export function EvaluadorPRsPage() {
     enabled: isGitHubConfigured,
   });
 
-  const alumnosQuery = useQuery({
-    queryKey: ['supabase', 'alumnos'],
-    enabled: isSupabaseConfigured,
-    queryFn: async () => {
-      const { data, error } = await supabase!
-        .from('alumnos')
-        .select('*')
-        .order('created_at', { ascending: true });
-      if (error) throw error;
-      return (data ?? []) as Alumno[];
-    },
-  });
-
-  const clasesQuery = useQuery({
-    queryKey: ['supabase', 'clases'],
-    enabled: isSupabaseConfigured,
-    queryFn: async () => {
-      const { data, error } = await supabase!
-        .from('clases')
-        .select('*')
-        .order('numero', { ascending: true });
-      if (error) throw error;
-      return (data ?? []) as Clase[];
-    },
-  });
+  const alumnosQuery = useAlumnosQuery();
+  const clasesQuery = useClasesQuery();
 
   const selectedPR: GitHubPullRequest | null = useMemo(
     () => (prsQuery.data ?? []).find((pr) => pr.number === selectedPRNumber) ?? null,
@@ -156,7 +143,7 @@ export function EvaluadorPRsPage() {
     const login = selectedPR.user.login.toLowerCase();
     const matched = alumnos.find((a) => a.github_username.toLowerCase() === login);
     setRegAlumnoId(matched?.id ?? '');
-    setRegClaseNum(inferClaseNumeroFromFiles(allFiles));
+    setRegClaseNum(inferClaseNumeroFromFiles(allFiles, clasesQuery.data ?? []));
     setRegEstado('aprobada');
     setRegObs('');
     setShowRegistrar(true);
@@ -413,7 +400,7 @@ export function EvaluadorPRsPage() {
                   >
                     {(clasesQuery.data ?? []).map((c) => (
                       <option key={c.numero} value={c.numero}>
-                        {c.numero === 0 ? 'Clase 0' : `Semana ${c.numero}`}
+                        {getClaseShortLabel(c)}
                       </option>
                     ))}
                   </select>

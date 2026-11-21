@@ -1,18 +1,21 @@
 import { Link } from 'react-router-dom';
-import { useQuery } from '@tanstack/react-query';
 import { ArrowRight, Calendar, ExternalLink, Video } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Skeleton } from '../components/ui/Skeleton';
+import { useClasesQuery, useEntregasQuery, useExamenesQuery } from '../hooks/useCampusQueries';
 import { BRAND_NAME } from '../lib/brand';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { isSupabaseConfigured } from '../lib/supabase';
 import { safeExternalUrl } from '../lib/url';
 import { useAuthStore } from '../store/useAuthStore';
-import type { Clase, Entrega, Examen } from '../types/database';
+import type { Clase } from '../types/database';
 
 function pickProximaClase(clases: Clase[]): Clase | null {
   const activas = clases.filter(
-    (c) => (c.estado === 'programada' || c.estado === 'reprogramada') && Boolean(c.fecha_programada),
+    (c) =>
+      !c.completada &&
+      (c.estado === 'programada' || c.estado === 'reprogramada') &&
+      Boolean(c.fecha_programada),
   );
   if (activas.length === 0) return null;
 
@@ -20,7 +23,7 @@ function pickProximaClase(clases: Clase[]): Clase | null {
   const ordenadas = [...activas].sort(
     (a, b) => new Date(a.fecha_programada!).getTime() - new Date(b.fecha_programada!).getTime(),
   );
-  return ordenadas.find((c) => new Date(c.fecha_programada!).getTime() >= cutoff) ?? ordenadas[0];
+  return ordenadas.find((c) => new Date(c.fecha_programada!).getTime() >= cutoff) ?? null;
 }
 
 function formatFechaProxima(iso: string): string {
@@ -40,45 +43,16 @@ export function HomePage() {
   const esStaff = useAuthStore((s) => s.esStaff)();
   const showStaffCards = !isSupabaseConfigured || esStaff;
 
-  const clasesQuery = useQuery({
-    queryKey: ['supabase', 'clases'],
-    enabled: isSupabaseConfigured,
-    queryFn: async () => {
-      const { data, error } = await supabase!
-        .from('clases')
-        .select('*')
-        .order('numero', { ascending: true });
-      if (error) throw error;
-      return (data ?? []) as Clase[];
-    },
-  });
-
-  const entregasQuery = useQuery({
-    queryKey: ['supabase', 'entregas'],
-    enabled: isSupabaseConfigured,
-    queryFn: async () => {
-      const { data, error } = await supabase!.from('entregas').select('*');
-      if (error) throw error;
-      return (data ?? []) as Entrega[];
-    },
-  });
-
-  const examenesQuery = useQuery({
-    queryKey: ['supabase', 'examenes'],
-    enabled: isSupabaseConfigured,
-    queryFn: async () => {
-      const { data, error } = await supabase!.from('examenes').select('*');
-      if (error) throw error;
-      return (data ?? []) as Examen[];
-    },
-  });
+  const clasesQuery = useClasesQuery();
+  const entregasQuery = useEntregasQuery();
+  const examenesQuery = useExamenesQuery();
 
   const clases = clasesQuery.data ?? [];
   const proximaClase = pickProximaClase(clases);
   const proximaLink = safeExternalUrl(proximaClase?.link_llamada);
-  const totalClases = clases.length || 13;
-  const desbloqueadas = clases.filter((c) => c.desbloqueada).length;
-  const pctProgreso = Math.round((desbloqueadas / totalClases) * 100);
+  const totalClases = clases.length || 14;
+  const completadas = clases.filter((c) => c.completada).length;
+  const pctProgreso = totalClases > 0 ? Math.round((completadas / totalClases) * 100) : 0;
 
   // Filtrar entregas y exámenes propios si es estudiante (para staff muestra resumen de cohorte)
   const misEntregas = !esStaff && perfil
@@ -239,7 +213,7 @@ export function HomePage() {
                 />
               </div>
               <p className="mt-2.5 text-xs text-[var(--text-muted)]">
-                {desbloqueadas} de {totalClases} clases desbloqueadas
+                {completadas} de {totalClases} clases completadas
               </p>
             </>
           )}

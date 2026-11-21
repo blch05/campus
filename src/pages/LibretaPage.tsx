@@ -1,12 +1,19 @@
 import { useState, type FormEvent } from 'react';
 import { useSearchParams } from 'react-router-dom';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Calendar, ExternalLink, Lock, Pencil, Plus, Trash2, Unlock, Video, X } from 'lucide-react';
+import { useMutation, useQueryClient } from '@tanstack/react-query';
+import { Calendar, CheckCircle2, Circle, ExternalLink, Lock, Pencil, Plus, Trash2, Unlock, Video, X } from 'lucide-react';
 import { Badge } from '../components/ui/Badge';
 import { Button } from '../components/ui/Button';
 import { Skeleton, Spinner } from '../components/ui/Skeleton';
+import {
+  useAlumnosQuery,
+  useClasesQuery,
+  useEntregasQuery,
+  useExamenesQuery,
+} from '../hooks/useCampusQueries';
+import { getClaseLabelByNumero, getClaseShortCode, getClaseShortLabel } from '../lib/clases';
 import { formatAppError, parseAppError } from '../lib/errors';
-import { isSupabaseConfigured, supabase } from '../lib/supabase';
+import { supabase } from '../lib/supabase';
 import { safeExternalUrl } from '../lib/url';
 import { useAuthStore } from '../store/useAuthStore';
 import type {
@@ -21,6 +28,8 @@ import type {
   HitoExamen,
   RolUsuario,
 } from '../types/database';
+
+const GITHUB_USER_REGEX = /^[a-zA-Z0-9](?:[a-zA-Z0-9-]{0,37}[a-zA-Z0-9])?$/;
 
 type TabLibreta = 'cronograma' | 'entregas' | 'examenes' | 'alumnos';
 
@@ -112,11 +121,21 @@ export function LibretaPage() {
   // Form: programar/editar clase (staff)
   const [editClaseId, setEditClaseId] = useState<number | null>(null);
   const [editClaseTitulo, setEditClaseTitulo] = useState('');
+  const [editClaseFase, setEditClaseFase] = useState<0 | 1 | 2 | 3>(0);
+  const [editClaseCarpeta, setEditClaseCarpeta] = useState('');
   const [editFecha, setEditFecha] = useState('');
   const [editLink, setEditLink] = useState('');
   const [editModalidad, setEditModalidad] = useState('');
   const [editEstadoClase, setEditEstadoClase] = useState<EstadoClase>('programada');
   const [editNotaCambio, setEditNotaCambio] = useState('');
+
+  // Form: nueva clase (staff)
+  const [showNewClase, setShowNewClase] = useState(false);
+  const [newClaseTitulo, setNewClaseTitulo] = useState('');
+  const [newClaseFase, setNewClaseFase] = useState<0 | 1 | 2 | 3>(0);
+  const [newClaseCarpeta, setNewClaseCarpeta] = useState('clases/');
+  const [newClaseModalidad, setNewClaseModalidad] = useState('2 hs (Compacto)');
+  const [newClaseDesbloqueada, setNewClaseDesbloqueada] = useState(false);
 
   const [feedback, setFeedback] = useState<{ type: 'ok' | 'error'; text: string } | null>(null);
   const [confirmDelete, setConfirmDelete] = useState<{
@@ -135,57 +154,10 @@ export function LibretaPage() {
   const [editAlMvpUrl, setEditAlMvpUrl] = useState('');
   const [editAlMvpRepoUrl, setEditAlMvpRepoUrl] = useState('');
 
-  const clasesQuery = useQuery({
-    queryKey: ['supabase', 'clases'],
-    enabled: isSupabaseConfigured,
-    queryFn: async () => {
-      const { data, error } = await supabase!
-        .from('clases')
-        .select('*')
-        .order('numero', { ascending: true });
-      if (error) throw error;
-      return (data ?? []) as Clase[];
-    },
-  });
-
-  const alumnosQuery = useQuery({
-    queryKey: ['supabase', 'alumnos'],
-    enabled: isSupabaseConfigured,
-    queryFn: async () => {
-      const { data, error } = await supabase!
-        .from('alumnos')
-        .select('*')
-        .order('created_at', { ascending: true });
-      if (error) throw error;
-      return (data ?? []) as Alumno[];
-    },
-  });
-
-  const entregasQuery = useQuery({
-    queryKey: ['supabase', 'entregas'],
-    enabled: isSupabaseConfigured,
-    queryFn: async () => {
-      const { data, error } = await supabase!
-        .from('entregas')
-        .select('*')
-        .order('clase_numero', { ascending: true });
-      if (error) throw error;
-      return (data ?? []) as Entrega[];
-    },
-  });
-
-  const examenesQuery = useQuery({
-    queryKey: ['supabase', 'examenes'],
-    enabled: isSupabaseConfigured,
-    queryFn: async () => {
-      const { data, error } = await supabase!
-        .from('examenes')
-        .select('*')
-        .order('hito', { ascending: true });
-      if (error) throw error;
-      return (data ?? []) as Examen[];
-    },
-  });
+  const clasesQuery = useClasesQuery();
+  const alumnosQuery = useAlumnosQuery();
+  const entregasQuery = useEntregasQuery();
+  const examenesQuery = useExamenesQuery();
 
   const toggleClaseMutation = useMutation({
     mutationFn: async ({ id, desbloqueada }: { id: number; desbloqueada: boolean }) => {
@@ -200,9 +172,33 @@ export function LibretaPage() {
     },
   });
 
+  const toggleCompletadaMutation = useMutation({
+    mutationFn: async ({ id, completada }: { id: number; completada: boolean }) => {
+      const { error } = await supabase!
+        .from('clases')
+        .update({ completada })
+        .eq('id', id);
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['supabase', 'clases'] });
+    },
+    onError: (err) => {
+      setFeedback({ type: 'error', text: formatAppError(parseAppError(err)) });
+    },
+  });
+
   const updateClaseScheduleMutation = useMutation({
     mutationFn: async () => {
       if (editClaseId === null) throw new Error('Ninguna clase seleccionada.');
+      const trimmedTitulo = editClaseTitulo.trim();
+      const trimmedCarpeta = editClaseCarpeta.trim().replace(/^\/+|\/+$/g, '');
+      if (trimmedTitulo.length < 3) {
+        throw new Error('El título de la clase debe tener al menos 3 caracteres.');
+      }
+      if (!trimmedCarpeta) {
+        throw new Error('La carpeta del repositorio es obligatoria (ej: clases/clase-00).');
+      }
       const trimmedLink = editLink.trim();
       if (trimmedLink && !safeExternalUrl(trimmedLink)) {
         throw new Error('El link de la llamada debe empezar con https:// o http://.');
@@ -211,6 +207,9 @@ export function LibretaPage() {
       const { error } = await supabase!
         .from('clases')
         .update({
+          titulo: trimmedTitulo,
+          fase: editClaseFase,
+          carpeta_repo: trimmedCarpeta,
           fecha_programada: isoFecha,
           link_llamada: trimmedLink || null,
           modalidad: editModalidad.trim() || null,
@@ -222,7 +221,44 @@ export function LibretaPage() {
     },
     onSuccess: () => {
       setEditClaseId(null);
-      setFeedback({ type: 'ok', text: 'Cronograma de la clase actualizado.' });
+      setFeedback({ type: 'ok', text: 'Clase y cronograma actualizados.' });
+      void queryClient.invalidateQueries({ queryKey: ['supabase', 'clases'] });
+    },
+    onError: (err) => {
+      setFeedback({ type: 'error', text: formatAppError(parseAppError(err)) });
+    },
+  });
+
+  const createClaseMutation = useMutation({
+    mutationFn: async () => {
+      const trimmedTitulo = newClaseTitulo.trim();
+      const trimmedCarpeta = newClaseCarpeta.trim().replace(/^\/+|\/+$/g, '');
+      if (trimmedTitulo.length < 3) {
+        throw new Error('Ingresá un título de al menos 3 caracteres (ej: Clase 0C — Flexbox).');
+      }
+      if (!trimmedCarpeta || trimmedCarpeta === 'clases') {
+        throw new Error('Ingresá la ruta completa de la carpeta en el repo (ej: clases/taller-git).');
+      }
+      const existingNums = (clasesQuery.data ?? []).map((c) => c.numero);
+      const nextNumero = existingNums.length > 0 ? Math.max(...existingNums) + 1 : 0;
+      const { error } = await supabase!.from('clases').insert({
+        numero: nextNumero,
+        titulo: trimmedTitulo,
+        fase: newClaseFase,
+        carpeta_repo: trimmedCarpeta,
+        modalidad: newClaseModalidad.trim() || null,
+        estado: 'programada',
+        desbloqueada: newClaseDesbloqueada,
+        completada: false,
+      });
+      if (error) throw error;
+    },
+    onSuccess: () => {
+      setShowNewClase(false);
+      setNewClaseTitulo('');
+      setNewClaseCarpeta('clases/');
+      setNewClaseDesbloqueada(false);
+      setFeedback({ type: 'ok', text: 'Nueva clase creada en el cronograma.' });
       void queryClient.invalidateQueries({ queryKey: ['supabase', 'clases'] });
     },
     onError: (err) => {
@@ -232,8 +268,11 @@ export function LibretaPage() {
 
   function openEditClase(clase: Clase) {
     setFeedback(null);
+    setShowNewClase(false);
     setEditClaseId(clase.id);
     setEditClaseTitulo(clase.titulo);
+    setEditClaseFase(clase.fase);
+    setEditClaseCarpeta(clase.carpeta_repo);
     setEditFecha(toDateTimeLocalInput(clase.fecha_programada));
     setEditLink(clase.link_llamada ?? '');
     setEditModalidad(clase.modalidad ?? '2 hs (Compacto)');
@@ -247,12 +286,22 @@ export function LibretaPage() {
     updateClaseScheduleMutation.mutate();
   }
 
+  function handleCreateClase(e: FormEvent<HTMLFormElement>) {
+    e.preventDefault();
+    setFeedback(null);
+    createClaseMutation.mutate();
+  }
+
   const createAlumnoMutation = useMutation({
     mutationFn: async () => {
+      const cleanGh = newGithub.trim().toLowerCase().replace(/^@/, '');
+      if (!GITHUB_USER_REGEX.test(cleanGh)) {
+        throw new Error('Usuario de GitHub inválido (solo letras, números y guiones, 1 a 39 caracteres).');
+      }
       const { error } = await supabase!.from('alumnos').insert({
         nombre: newNombre.trim(),
         email: newEmail.trim().toLowerCase(),
-        github_username: newGithub.trim().toLowerCase().replace(/^@/, ''),
+        github_username: cleanGh,
         rol: newRol,
         es_admin: newEsAdmin,
       });
@@ -286,6 +335,10 @@ export function LibretaPage() {
   const updateAlumnoMutation = useMutation({
     mutationFn: async () => {
       if (!editAlumnoId) throw new Error('Ningún usuario seleccionado.');
+      const cleanGh = editAlGithub.trim().toLowerCase().replace(/^@/, '');
+      if (!GITHUB_USER_REGEX.test(cleanGh)) {
+        throw new Error('Usuario de GitHub inválido (solo letras, números y guiones, 1 a 39 caracteres).');
+      }
       const cleanMvpUrl = editAlMvpUrl.trim();
       const cleanMvpRepo = editAlMvpRepoUrl.trim();
       if (cleanMvpUrl && !safeExternalUrl(cleanMvpUrl)) {
@@ -299,7 +352,7 @@ export function LibretaPage() {
         .from('alumnos')
         .update({
           nombre: editAlNombre.trim(),
-          github_username: editAlGithub.trim().toLowerCase().replace(/^@/, ''),
+          github_username: cleanGh,
           rol: editAlRol,
           es_admin: isSelf ? true : editAlEsAdmin,
           estado: editAlEstado,
@@ -394,14 +447,14 @@ export function LibretaPage() {
       const oral = exOral !== '' ? Number(exOral) : null;
       const live = exLive !== '' ? Number(exLive) : null;
       const ent = exEntregable !== '' ? Number(exEntregable) : null;
-      const estadoCalc: EstadoExamen =
-        oral === null && live === null && ent === null
-          ? 'pendiente'
-          : previewNotaFinal >= 7
-            ? 'aprobado'
-            : exRecup
-              ? 'baja'
-              : 'recuperatorio';
+      const notasCompletas = oral !== null && live !== null && ent !== null;
+      const estadoCalc: EstadoExamen = !notasCompletas
+        ? 'pendiente'
+        : previewNotaFinal >= 7
+          ? 'aprobado'
+          : exRecup
+            ? 'baja'
+            : 'recuperatorio';
 
       const { error } = await supabase!.from('examenes').upsert(
         {
@@ -485,6 +538,28 @@ export function LibretaPage() {
     upsertExamenMutation.mutate();
   }
 
+  function openEditEntrega(ent: Entrega) {
+    setFeedback(null);
+    setConfirmDelete(null);
+    setEntAlumnoId(ent.alumno_id);
+    setEntClaseNum(ent.clase_numero);
+    setEntPrNum(ent.pr_number ? String(ent.pr_number) : '');
+    setEntEstado(ent.estado);
+    setEntObs(ent.observacion ?? '');
+  }
+
+  function openEditExamen(ex: Examen) {
+    setFeedback(null);
+    setConfirmDelete(null);
+    setExAlumnoId(ex.alumno_id);
+    setExHito(ex.hito);
+    setExOral(ex.nota_oral !== null ? String(ex.nota_oral) : '');
+    setExLive(ex.nota_live !== null ? String(ex.nota_live) : '');
+    setExEntregable(ex.nota_entregable !== null ? String(ex.nota_entregable) : '');
+    setExRecup(ex.es_recuperatorio);
+    setExObs(ex.observacion ?? '');
+  }
+
   const tabs: { id: TabLibreta; label: string; visible: boolean }[] = [
     { id: 'cronograma', label: 'Cronograma', visible: true },
     { id: 'entregas', label: 'Entregas', visible: true },
@@ -543,6 +618,128 @@ export function LibretaPage() {
       {/* TAB 1: CRONOGRAMA */}
       {tab === 'cronograma' && (
         <div className="space-y-4">
+          {esStaff && !showNewClase && editClaseId === null && (
+            <div className="flex justify-end">
+              <Button
+                type="button"
+                variant="secondary"
+                size="sm"
+                onClick={() => {
+                  setFeedback(null);
+                  setShowNewClase(true);
+                }}
+              >
+                <Plus className="h-3.5 w-3.5" /> Nueva clase
+              </Button>
+            </div>
+          )}
+
+          {esStaff && showNewClase && (
+            <form
+              onSubmit={handleCreateClase}
+              className="space-y-4 rounded-xl border border-[var(--border-strong)] bg-[var(--bg-surface)] p-5"
+            >
+              <div className="flex items-center justify-between gap-2">
+                <div>
+                  <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
+                    Agregar clase al cronograma
+                  </p>
+                  <p className="text-xs text-[var(--text-secondary)]">
+                    Usá el formato <code>Etiqueta corta — Descripción</code> (ej.{' '}
+                    <code>Clase 0C — Práctica Flexbox</code>).
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setShowNewClase(false)}
+                  className="rounded-md p-1 text-[var(--text-muted)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                  aria-label="Cerrar formulario de nueva clase"
+                >
+                  <X className="h-4 w-4" />
+                </button>
+              </div>
+
+              <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="space-y-1 text-xs text-[var(--text-secondary)] sm:col-span-2">
+                  <span>Título *</span>
+                  <input
+                    required
+                    type="text"
+                    placeholder="Ej: Clase 0C — Práctica Flexbox y Grid"
+                    value={newClaseTitulo}
+                    onChange={(e) => setNewClaseTitulo(e.target.value)}
+                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs text-[var(--text-secondary)]">
+                  <span>Fase *</span>
+                  <select
+                    value={newClaseFase}
+                    onChange={(e) => setNewClaseFase(Number(e.target.value) as 0 | 1 | 2 | 3)}
+                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
+                  >
+                    <option value={0}>Fase 0 · Entrada en Calor</option>
+                    <option value={1}>Fase 1 · Lógica TS</option>
+                    <option value={2}>Fase 2 · React y SQL</option>
+                    <option value={3}>Fase 3 · Seguridad y MVP</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1 text-xs text-[var(--text-secondary)]">
+                  <span>Carpeta en repo *</span>
+                  <input
+                    required
+                    type="text"
+                    placeholder="clases/clase-00-extra"
+                    value={newClaseCarpeta}
+                    onChange={(e) => setNewClaseCarpeta(e.target.value)}
+                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 font-mono text-xs text-[var(--text-primary)]"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs text-[var(--text-secondary)] sm:col-span-2">
+                  <span>Modalidad</span>
+                  <input
+                    type="text"
+                    placeholder="Ej: 2 hs (Compacto)"
+                    value={newClaseModalidad}
+                    onChange={(e) => setNewClaseModalidad(e.target.value)}
+                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
+                  />
+                </label>
+
+                <label className="flex items-center gap-2 self-end pb-2 text-xs text-[var(--text-secondary)] sm:col-span-2">
+                  <input
+                    type="checkbox"
+                    checked={newClaseDesbloqueada}
+                    onChange={(e) => setNewClaseDesbloqueada(e.target.checked)}
+                  />
+                  Desbloquear material inmediatamente
+                </label>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-end gap-2">
+                <Button
+                  type="button"
+                  variant="secondary"
+                  size="sm"
+                  onClick={() => setShowNewClase(false)}
+                >
+                  Cancelar
+                </Button>
+                <Button
+                  type="submit"
+                  variant="primary"
+                  size="sm"
+                  disabled={createClaseMutation.isPending}
+                >
+                  {createClaseMutation.isPending ? 'Creando...' : 'Crear clase'}
+                </Button>
+              </div>
+            </form>
+          )}
+
           {esStaff && editClaseId !== null && (
             <form
               onSubmit={handleSaveClaseSchedule}
@@ -551,7 +748,7 @@ export function LibretaPage() {
               <div className="flex items-center justify-between gap-2">
                 <div>
                   <p className="text-xs font-medium uppercase tracking-wider text-[var(--text-muted)]">
-                    Programar clase
+                    Editar y programar clase
                   </p>
                   <h2 className="text-sm font-semibold text-[var(--text-primary)]">
                     {editClaseTitulo}
@@ -568,6 +765,42 @@ export function LibretaPage() {
               </div>
 
               <div className="grid gap-3 sm:grid-cols-2 lg:grid-cols-4">
+                <label className="space-y-1 text-xs text-[var(--text-secondary)] sm:col-span-2">
+                  <span>Título (Etiqueta — Descripción) *</span>
+                  <input
+                    required
+                    type="text"
+                    value={editClaseTitulo}
+                    onChange={(e) => setEditClaseTitulo(e.target.value)}
+                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs text-[var(--text-secondary)]">
+                  <span>Fase *</span>
+                  <select
+                    value={editClaseFase}
+                    onChange={(e) => setEditClaseFase(Number(e.target.value) as 0 | 1 | 2 | 3)}
+                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 text-xs text-[var(--text-primary)]"
+                  >
+                    <option value={0}>Fase 0 · Entrada en Calor</option>
+                    <option value={1}>Fase 1 · Lógica TS</option>
+                    <option value={2}>Fase 2 · React y SQL</option>
+                    <option value={3}>Fase 3 · Seguridad y MVP</option>
+                  </select>
+                </label>
+
+                <label className="space-y-1 text-xs text-[var(--text-secondary)]">
+                  <span>Carpeta repo *</span>
+                  <input
+                    required
+                    type="text"
+                    value={editClaseCarpeta}
+                    onChange={(e) => setEditClaseCarpeta(e.target.value)}
+                    className="w-full rounded-md border border-[var(--border)] bg-[var(--bg-canvas)] px-2.5 py-2 font-mono text-xs text-[var(--text-primary)]"
+                  />
+                </label>
+
                 <label className="space-y-1 text-xs text-[var(--text-secondary)]">
                   <span>Fecha y hora</span>
                   <input
@@ -675,7 +908,7 @@ export function LibretaPage() {
                     return (
                       <tr key={clase.id}>
                         <td className="px-4 py-3 font-mono text-[var(--text-muted)]">
-                          {String(clase.numero).padStart(2, '0')}
+                          {getClaseShortCode(clase)}
                         </td>
                         <td className="px-4 py-3">
                           <div className="font-medium text-[var(--text-primary)]">
@@ -716,13 +949,41 @@ export function LibretaPage() {
                           )}
                         </td>
                         <td className="px-4 py-3">
-                          <Badge variant={clase.desbloqueada ? 'success' : 'neutral'}>
-                            {clase.desbloqueada ? 'Desbloqueada' : 'Bloqueada'}
-                          </Badge>
+                          <div className="flex flex-wrap items-center gap-1.5">
+                            <Badge variant={clase.desbloqueada ? 'success' : 'neutral'}>
+                              {clase.desbloqueada ? 'Desbloqueada' : 'Bloqueada'}
+                            </Badge>
+                            {clase.completada && (
+                              <Badge variant="success">
+                                <CheckCircle2 className="h-3 w-3" /> Completada
+                              </Badge>
+                            )}
+                          </div>
                         </td>
                         {esStaff && (
                           <td className="whitespace-nowrap px-4 py-3 text-right">
                             <div className="inline-flex items-center gap-2">
+                              <Button
+                                variant={clase.completada ? 'secondary' : 'primary'}
+                                size="sm"
+                                disabled={toggleCompletadaMutation.isPending}
+                                onClick={() =>
+                                  toggleCompletadaMutation.mutate({
+                                    id: clase.id,
+                                    completada: !clase.completada,
+                                  })
+                                }
+                              >
+                                {clase.completada ? (
+                                  <>
+                                    <CheckCircle2 className="h-3.5 w-3.5 text-[var(--status-ok-fg)]" /> Completada
+                                  </>
+                                ) : (
+                                  <>
+                                    <Circle className="h-3.5 w-3.5" /> Completar
+                                  </>
+                                )}
+                              </Button>
                               <Button
                                 variant="secondary"
                                 size="sm"
@@ -793,7 +1054,7 @@ export function LibretaPage() {
               >
                 {(clasesQuery.data ?? []).map((c) => (
                   <option key={c.numero} value={c.numero}>
-                    {c.numero === 0 ? 'Clase 0' : `Semana ${c.numero}`}
+                    {getClaseShortLabel(c)}
                   </option>
                 ))}
               </select>
@@ -868,7 +1129,7 @@ export function LibretaPage() {
                         </td>
                       )}
                       <td className="px-4 py-3 text-[var(--text-secondary)]">
-                        {ent.clase_numero === 0 ? 'Clase 0' : `Semana ${ent.clase_numero}`}
+                        {getClaseLabelByNumero(clasesQuery.data ?? [], ent.clase_numero)}
                       </td>
                       <td className="px-4 py-3 font-mono text-xs text-[var(--text-muted)]">
                         {ent.pr_number ? `#${ent.pr_number}` : '—'}
@@ -900,18 +1161,29 @@ export function LibretaPage() {
                               </button>
                             </div>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setFeedback(null);
-                                setConfirmDelete({ tipo: 'entrega', id: ent.id });
-                              }}
-                              title="Eliminar entrega"
-                              aria-label="Eliminar entrega"
-                              className="inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-xs text-[var(--text-muted)] transition hover:border-[var(--status-err-border)] hover:bg-[var(--status-err-bg)] hover:text-[var(--status-err-fg)]"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditEntrega(ent)}
+                                title="Editar entrega"
+                                aria-label="Editar entrega"
+                                className="inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-xs text-[var(--text-muted)] transition hover:border-[var(--border)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFeedback(null);
+                                  setConfirmDelete({ tipo: 'entrega', id: ent.id });
+                                }}
+                                title="Eliminar entrega"
+                                aria-label="Eliminar entrega"
+                                className="inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-xs text-[var(--text-muted)] transition hover:border-[var(--status-err-border)] hover:bg-[var(--status-err-bg)] hover:text-[var(--status-err-fg)]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           )}
                         </td>
                       )}
@@ -1102,18 +1374,29 @@ export function LibretaPage() {
                               </button>
                             </div>
                           ) : (
-                            <button
-                              type="button"
-                              onClick={() => {
-                                setFeedback(null);
-                                setConfirmDelete({ tipo: 'examen', id: ex.id });
-                              }}
-                              title="Eliminar examen"
-                              aria-label="Eliminar examen"
-                              className="inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-xs text-[var(--text-muted)] transition hover:border-[var(--status-err-border)] hover:bg-[var(--status-err-bg)] hover:text-[var(--status-err-fg)]"
-                            >
-                              <Trash2 className="h-3.5 w-3.5" />
-                            </button>
+                            <div className="inline-flex items-center gap-1">
+                              <button
+                                type="button"
+                                onClick={() => openEditExamen(ex)}
+                                title="Editar examen"
+                                aria-label="Editar examen"
+                                className="inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-xs text-[var(--text-muted)] transition hover:border-[var(--border)] hover:bg-[var(--bg-hover)] hover:text-[var(--text-primary)]"
+                              >
+                                <Pencil className="h-3.5 w-3.5" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  setFeedback(null);
+                                  setConfirmDelete({ tipo: 'examen', id: ex.id });
+                                }}
+                                title="Eliminar examen"
+                                aria-label="Eliminar examen"
+                                className="inline-flex items-center gap-1 rounded-md border border-transparent px-2 py-1 text-xs text-[var(--text-muted)] transition hover:border-[var(--status-err-border)] hover:bg-[var(--status-err-bg)] hover:text-[var(--status-err-fg)]"
+                              >
+                                <Trash2 className="h-3.5 w-3.5" />
+                              </button>
+                            </div>
                           )}
                         </td>
                       )}

@@ -34,6 +34,7 @@ export interface Clase {
   link_llamada: string | null;
   estado: EstadoClase;
   desbloqueada: boolean;
+  completada: boolean;
   nota_cambio: string | null;
   gcal_event_id: string | null;
 }

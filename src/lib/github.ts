@@ -141,13 +141,14 @@ async function probeRawAdjuntos(folderPath: string): Promise<GitHubContentItem[]
 }
 
 export async function listRepoPath(path: string): Promise<GitHubContentItem[]> {
-  const cacheKey = `path:${githubConfig.owner}/${githubConfig.repo}:${path}`;
+  const cacheKey = `path:${githubConfig.owner}/${githubConfig.repo}:${githubConfig.branch}:${path}`;
   const cached = readCache<GitHubContentItem[]>(cacheKey);
   if (cached) return cached;
 
   try {
+    const refQuery = encodeURIComponent(githubConfig.branch);
     const data = await fetchGitHub<GitHubContentItem[]>(
-      `/repos/${githubConfig.owner}/${githubConfig.repo}/contents/${path}`,
+      `/repos/${githubConfig.owner}/${githubConfig.repo}/contents/${path}?ref=${refQuery}`,
     );
     writeCache(cacheKey, data);
     return data;
@@ -230,12 +231,28 @@ export function getPullRequest(prNumber: number): Promise<GitHubPullRequest> {
   );
 }
 
-export function listPullRequestFiles(prNumber: number): Promise<GitHubPullRequestFile[]> {
-  return fetchGitHubCached<GitHubPullRequestFile[]>(
-    `pr-files:${githubConfig.owner}/${githubConfig.repo}:${prNumber}`,
-    `/repos/${githubConfig.owner}/${githubConfig.repo}/pulls/${prNumber}/files?per_page=100`,
-    PR_FILES_TTL_MS,
-  );
+export async function listPullRequestFiles(prNumber: number): Promise<GitHubPullRequestFile[]> {
+  const cacheKey = `pr-files:${githubConfig.owner}/${githubConfig.repo}:${prNumber}`;
+  const cached = readCache<GitHubPullRequestFile[]>(cacheKey, false, PR_FILES_TTL_MS);
+  if (cached !== null) return cached;
+
+  try {
+    const all: GitHubPullRequestFile[] = [];
+    const maxPages = 5;
+    for (let page = 1; page <= maxPages; page++) {
+      const batch = await fetchGitHub<GitHubPullRequestFile[]>(
+        `/repos/${githubConfig.owner}/${githubConfig.repo}/pulls/${prNumber}/files?per_page=100&page=${page}`,
+      );
+      all.push(...batch);
+      if (batch.length < 100) break;
+    }
+    writeCache(cacheKey, all);
+    return all;
+  } catch (err) {
+    const stale = readCache<GitHubPullRequestFile[]>(cacheKey, true);
+    if (stale !== null) return stale;
+    throw err;
+  }
 }
 
 export function validarGuardianDeRutas(
